@@ -475,7 +475,7 @@ volta do pod (`motorC`; fora d'água esquenta).
 **Carga:** no posto náutico (F, READY desligado) o carregador de 60 kW alimenta a HV (CC até 80 %, depois cai);
 `chargeTimeScale` 20 acelera o tempo de jogo (126 kWh em ~6 min). A descarga é em tempo real.
 
-**Foils (12 V):** os atuadores (28 A) baixam/recolhem em ~12 s, só com o barco abaixo de 2 m/s (`foilBlocked "speed"`)
+**Foils (12 V):** os atuadores (28 A, força de 9 kN) baixam/recolhem em ~12 s sem carga; não há trava de velocidade: a carga da água (peso nos foils + ½ρu²·área) os deixa mais lentos e, acima da força, empacados (`foilBlocked "load"`, 56 A, esquentando); ~8 s empacados queimam o atuador (`"jammed"`, até o reparo)
 e com 12 V; baixando contra o fundo, param (`"shallow"`). O computador de voo (4 A) só age com READY e foils travados.
 
 **Telemetria:** `hv { soc, kwhLeft, packV, linkV, packA, kw, shaftKw, availKw, limited, phase, hvSwitch, ready, motorC,

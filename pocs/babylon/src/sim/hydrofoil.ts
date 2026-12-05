@@ -51,9 +51,9 @@ export interface HydrofoilParams {
   /** quanto foils e struts sobem ao recolher (m) e quanto o pod sobe (m) */
   rise: number;
   podRise: number;
-  /** tempo do curso completo (s) e velocidade máxima para mexer (m/s) */
+  /** tempo do curso completo (s) sem carga e força máxima dos atuadores (N) — sem trava de velocidade: a carga da água decide */
   retractS: number;
-  retractMaxSpeed: number;
+  actuatorN: number;
   /** corrente na rede de 12 V: atuadores mexendo e o computador de voo + sensores ligados (A) */
   actuatorA: number;
   fcsA: number;

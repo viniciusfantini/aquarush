@@ -67,7 +67,7 @@ import { Hud, type HudOpts } from "./presentation/hud.ts";
 import { EngineAudio } from "./presentation/audio.ts";
 
 installI18n(); // inglês: traduz o DOM, as escritas futuras e os letreiros 3D (antes de montar a cena e o HUD)
-const BUILD = "poc-babylon 0.83.2";
+const BUILD = "poc-babylon 0.84.0";
 /** Escala visual da rotação da hélice (proporcional ao RPM, abaixo do limite estroboscópico). */
 const PROP_VISUAL_SCALE = 0.12;
 
@@ -896,7 +896,8 @@ const boot = async () => {
   /** baixa/recolhe os foils (painel Y ou tecla 5) */
   const doFoils = (down: boolean) => {
     const r = V.boat.setFoils(down);
-    sysToast(r === "speed" ? `Foils: PARE o barco para ${down ? "baixar" : "recolher"} (o atuador só mexe abaixo de ~7 km/h) — vão mexer quando parar`
+    sysToast(r === "jammed" ? "Foils: o atuador queimou — os foils não mexem até o reparo (R)"
+      : r === "load" ? `Foils: a água está segurando os foils (velocidade ou peso) — o atuador não vence; forçando, ele esquenta e queima. Reduza para ${down ? "baixar" : "recolher"}`
       : r === "power" ? "Foils: sem 12 V os atuadores não mexem" : down ? "Baixando os foils (~12 s) — depois acelere: decola a ~29 km/h" : "Recolhendo os foils (~12 s): modo casco, para água rasa e atracar");
   };
   const spanel = new SystemsPanel({
@@ -1122,12 +1123,13 @@ const boot = async () => {
     }
     if (a === "fuel") {
       if (!driving) {
-        // POSTO NÁUTICO: encostado na vaga do píer de abastecimento, parado e com o motor desligado
+        // POSTO NÁUTICO: encostado na vaga do píer de abastecimento, parado (motor ligado = só um aviso; a HV não carrega em READY)
         if (fueling) { fueling = false; if (boat.hv) boat.hv.shore = false; hud.showToast(fuelMsg("Abastecimento interrompido")); return; }
         const dock = fuelDockState(boat, world.fuelPier);
         if (!dock.near) { hud.showToast("Para abastecer: o POSTO NÁUTICO fica a oeste do píer principal (depois da rampa) — ou leve o barco na carretinha até o posto da estrada"); return; }
         if (!dock.ok) { hud.showToast(`Posto náutico: ${dock.why}`); return; }
-        if (boat.engine !== "off") { hud.showToast("Desligue o motor (P) para abastecer"); return; }
+        if (boat.engine !== "off" && boat.hv) { hud.showToast("Desligue o motor (P) para abastecer"); return; } // (o carregador não carrega em READY)
+        if (boat.engine !== "off") hud.showToast("Abastecendo com o motor ligado: risco de vapor de gasolina no porão (o certo é desligar)");
         if (tankFull()) { hud.showToast(boat.hv ? "A bateria HV já está cheia" : "O tanque já está cheio"); return; }
         fueling = true; fuelAtDock = true; fuelAdded = 0;
         hud.showToast(boat.hv ? "Carregando a bateria HV no posto náutico (carregador de 60 kW; o tempo de jogo é acelerado)…" : "Abastecendo no posto náutico…");
@@ -1137,7 +1139,8 @@ const boot = async () => {
       const bay = fuelBayState(V.rig.carPose(), Math.abs(V.rig.v));
       if (!bay.near) { hud.showToast("Nenhuma bomba aqui — o posto fica no fim da estrada"); return; }
       if (!bay.ok) { hud.showToast(`Bomba: ${bay.why}`); return; }
-      if (boat.engine !== "off") { hud.showToast("Desligue o motor do barco (P) para abastecer"); return; }
+      if (boat.engine !== "off" && boat.hv) { hud.showToast("Desligue o motor do barco (P) para abastecer"); return; }
+      if (boat.engine !== "off") hud.showToast("Abastecendo com o motor ligado: risco de vapor de gasolina (o certo é desligar)");
       if (tankFull()) { hud.showToast(boat.hv ? "A bateria HV já está cheia" : "O tanque já está cheio"); return; }
       fueling = true; fuelAtDock = false; fuelAdded = 0;
       hud.showToast(boat.hv ? "Carregando a bateria HV (carregador do posto)…" : "Abastecendo…");
@@ -1566,7 +1569,7 @@ const boot = async () => {
     // cinta presa por ~1,5 s com o barco no berço → o comando passa para o veículo
     // (automático só na 1ª vez que a cinta prende; depois de U para o barco, o comando fica no barco)
     if (!driving && !manualBoat && mode === "game" && boat.winchStrap && ld.overBunks) { strapT += dtReal; if (strapT > 1.5) startDriving(); } else if (!driving) strapT = 0;
-    // posto: guia para parar ao lado da bomba e abastecimento (só com o carro parado e o motor do barco desligado)
+    // posto: guia para parar ao lado da bomba e abastecimento (com o carro/barco parado; o motor ligado só gera um aviso — a HV não carrega em READY)
     const bay = driving ? fuelBayState(V.rig.carPose(), Math.abs(V.rig.v)) : { near: false, ok: false, pump: null, why: "" };
     if (fueling && boat.hv) {
       // CARGA da bateria HV: o carregador do posto alimenta a HV (o barco em READY desligado); a energia entra em hv.update
@@ -1578,7 +1581,7 @@ const boot = async () => {
     } else if (fueling) {
       const sysF = boat.systems, room = sysF.p.tankLiters - sysF.fuelL;
       const okNow = fuelAtDock ? !driving && fuelDockState(boat, world.fuelPier).ok : driving && bay.ok;
-      if (!okNow || boat.engine !== "off") { fueling = false; hud.showToast(fuelMsg("Abastecimento interrompido")); }
+      if (!okNow) { fueling = false; hud.showToast(fuelMsg("Abastecimento interrompido")); }
       else if (room <= 0.01) { fueling = false; hud.showToast(`Tanque cheio! +${fuelAdded.toFixed(1)} L — ${sysF.fuelL.toFixed(0)} L no tanque`); }
       else { const d = Math.min(room, FUEL_RATE[V.kind] * dtReal); sysF.fuelL += d; fuelAdded += d; T.fuelL = sysF.fuelL; T.fuelFrac = sysF.fuelFrac; }
     }
@@ -1861,7 +1864,7 @@ const boot = async () => {
       const run = (T.engines?.[tt.drive] ?? T.engine) === "running";
       fx.updateTelltale(tt.node.getAbsolutePosition().clone(), Vector3.TransformNormal(new Vector3(tt.side, -0.15, -0.35), ew), T.rpms?.[tt.drive] ?? T.rpm, new Vector3(boat.vel.x, boat.vel.y, boat.vel.z), run && T.intakeSubmerged, k);
     }
-    if (T.tiltBlocked && !tiltWarned) { sysToast(isBote ? "Solte o acelerador para mudar a posição do motor" : "Tilt bloqueado: o empuxo da hélice segura o motor — reduza a rotação"); tiltWarned = true; }
+    if (T.tiltBlocked && !tiltWarned) { sysToast(isBote ? "A hélice está empurrando o motor contra o pino — reduza para a lenta ou N para mudar a posição" : "Tilt bloqueado: o empuxo da hélice segura o motor — reduza a rotação"); tiltWarned = true; }
     if (isBote && T.trimPin !== lastPin) { if (lastPin > 0) sysToast(T.trimPin > P.trimPins.length ? "Motor levantado (tilt) e travado" : `Motor no pino ${T.trimPin} de ${P.trimPins.length} (${(P.trimPins[T.trimPin - 1] * 180 / Math.PI).toFixed(0)}°)`); lastPin = T.trimPin; }
     if (!T.tiltBlocked) tiltWarned = false;
     if (T.engine === "running" && !T.intakeSubmerged && T.tiltDeg > 5 && !intakeWarned && !T.capsized) { sysToast("Motor recolhido: sem água de refrigeração!"); intakeWarned = true; }

@@ -261,13 +261,30 @@ for (const [label, thr] of [["baixa", 0.25], ["alta", 1]] as const) {
     run(b4, water, 2, { ...emptyInput(), gear: "F", throttle: 0.15, trim: 1 });
     check("tilt", `engatado devagar (${vKmh.toFixed(0)} km/h): tilt sobe (°)`, b4.telemetry.tiltDeg, 5, 60, "°", 1);
   }
-  // navegando e pondo em N (sem empuxo), ainda rápido: a água no pé impede o tilt
+  // navegando e pondo em N (sem empuxo), ainda rápido: sem trava de velocidade — o tilt sobe e a hélice sai da água
   {
     const b5 = new Speedboat(SPEEDBOAT, v3(0, 0.25, 0));
     settle(b5, water); b5.trim = 1;
     run(b5, water, 15, { ...emptyInput(), gear: "F", throttle: 0.5 });
+    const vN = b5.telemetry.speedKmh;
     run(b5, water, 1.5, { ...emptyInput(), gear: "N", trim: 1 });
-    check("tilt", `em N a ${b5.telemetry.speedKmh.toFixed(0)} km/h: tilt bloqueado (°)`, b5.telemetry.tiltDeg, 0, 0.01, "°");
+    check("tilt", `em N a ${vN.toFixed(0)} km/h (sem empuxo, sem trava de velocidade): tilt sobe (°)`, b5.telemetry.tiltDeg, 5, 60, "°", 1);
+  }
+  // câmbio sem trava de acelerador: engatar acelerado avaria; engatar na lenta não
+  {
+    const b6 = new Speedboat(SPEEDBOAT, v3(0, 0.25, 0));
+    settle(b6, water);
+    run(b6, water, 8, { ...emptyInput(), gear: "N", throttle: 0, neutralThrottle: true });
+    run(b6, water, 3, { ...emptyInput(), gear: "N", throttle: 1, neutralThrottle: true });
+    const rpmN = b6.telemetry.rpm;
+    run(b6, water, 1, { ...emptyInput(), gear: "F", throttle: 1 });
+    check("câmbio", `engatou F com o motor a ${rpmN.toFixed(0)} rpm (acelerado em N): engata (marcha F)`, b6.gear === "F" ? 1 : 0, 1, 1, "", 0);
+    check("câmbio", "engatou acelerado: avaria no câmbio/motor (%)", b6.engineDamage * 100, 5, 30, "%", 1);
+    const b7 = new Speedboat(SPEEDBOAT, v3(0, 0.25, 0));
+    settle(b7, water);
+    run(b7, water, 1, { ...emptyInput(), gear: "F", throttle: 0 });
+    run(b7, water, 1, { ...emptyInput(), gear: "R", throttle: 0 });
+    check("câmbio", "engatando na lenta (F → R): sem avaria (%)", b7.engineDamage * 100, 0, 0, "%", 1);
   }
   // parado, em N, segurando trim +: recolhe e a hélice sai da água
   run(boat, water, 30, { ...emptyInput(), gear: "N" });
@@ -2114,7 +2131,19 @@ for (const [label, thr] of [["baixa", 0.25], ["alta", 1]] as const) {
     stepN(c, 6, { gear: "F", throttle: 0.5 });
     c.setFoils(true);
     stepN(c, 4, { gear: "F", throttle: 0.5 });
-    check(T, "andando (> 7 km/h) os foils não mexem (travados)", c.foilDeploy < 0.01 && c.foilBlocked === "speed" ? 1 : 0, 1, 1, "", 0);
+    const vC = c.telemetry.speedKmh;
+    check(T, `sem trava de velocidade: a ${vC.toFixed(0)} km/h a água segura os foils (atuador empacado pela carga, 'load')`, c.foilDeploy < 0.05 && c.foilBlocked === "load" ? 1 : 0, 1, 1, "", 0);
+    stepN(c, 6, { gear: "F", throttle: 0.5 });
+    check(T, "forçando contra a água ~8 s: o atuador queima (avaria, foils param onde estavam)", c.foilJammed && c.foilBlocked === "jammed" ? 1 : 0, 1, 1, "", 0);
+    c.repair();
+    check(T, "reparo (R/oficina) desqueima o atuador", !c.foilJammed && c.foilActHeat === 0 ? 1 : 0, 1, 1, "", 0);
+    // devagar (~5 km/h) o atuador vence a água, só que mais lento que parado
+    const e = mk(1, false); e.engine = "running";
+    stepN(e, 10, { gear: "F", throttle: 0.07 });
+    const vE = e.telemetry.speedKmh;
+    e.setFoils(true);
+    let tE = 0; stepN(e, 25, { gear: "F", throttle: 0.07 }, openWater, () => { if (e.foilDeploy < 1) tE += DT; });
+    check(T, `devagar (${vE.toFixed(0)} km/h): os foils baixam, mais devagar que parado (s)`, tE, 12, 22, "s", 1);
     // água rasa (1,2 m): baixando, o foil encosta no fundo e o atuador para
     const shallow: PhysicsWorld = { groundHeight: () => -1.2, spheres: [], boxes: [] };
     const d = mk(1, false); d.engine = "running"; d.setFoils(true);
@@ -2654,7 +2683,7 @@ for (const [label, thr] of [["baixa", 0.25], ["alta", 1]] as const) {
   run(tb, water, 4, { ...emptyInput(), gear: "F", throttle: 0.6 });
   const pinMoving = tb.telemetry.trimPin;
   run(tb, water, 0.1, { ...emptyInput(), gear: "F", throttle: 0.6, trim: 1 });
-  check("bote", "acelerando: mudança de pino recusada", tb.telemetry.trimPin === pinMoving && tb.telemetry.tiltBlocked ? 1 : 0, 1, 1, "", 0);
+  check("bote", "acelerando (a hélice aperta o motor contra o pino): mudança de pino recusada", tb.telemetry.trimPin === pinMoving && tb.telemetry.tiltBlocked ? 1 : 0, 1, 1, "", 0);
   run(tb, water, 0.6, { ...emptyInput(), gear: "F" });
   const vCoast = tb.telemetry.speedKmh;
   run(tb, water, 0.1, { ...emptyInput(), gear: "F", trim: 1 }); run(tb, water, 0.1, { ...emptyInput(), gear: "F" });

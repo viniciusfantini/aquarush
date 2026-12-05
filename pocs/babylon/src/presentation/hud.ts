@@ -408,7 +408,7 @@ export class Hud {
       this.altG?.set(Math.max(0, Math.min(1, F.rideH)), F.foilborne ? `${F.rideH.toFixed(2)} m` : "—", `alvo ${F.target.toFixed(2)}`, F.vent);
       if (this.wigLamp) {
         const st = F.vent || F.grounded ? "stall" : F.foilborne ? "ge" : F.moving || F.blocked ? "high" : "water";
-        const txt = F.grounded ? "NO FUNDO" : F.vent ? "VENTILANDO" : F.foilborne ? "VOANDO" : F.moving ? (F.down ? "BAIXANDO" : "RECOLHENDO") : F.blocked === "speed" ? "TRAVADOS (PARE)" : F.deploy > 0.97 ? "BAIXADOS" : "RECOLHIDOS";
+        const txt = F.grounded ? "NO FUNDO" : F.vent ? "VENTILANDO" : F.foilborne ? "VOANDO" : F.moving ? (F.down ? "BAIXANDO" : "RECOLHENDO") : F.blocked === "jammed" ? "ATUADOR QUEIMADO" : F.blocked === "load" ? "SEM FORÇA (CARGA)" : F.deploy > 0.97 ? "BAIXADOS" : "RECOLHIDOS";
         if (this.wigLamp.dataset.t !== txt) { this.wigLamp.dataset.s = st; this.wigLamp.dataset.t = txt; this.wigLamp.querySelector("em")!.textContent = txt; }
       }
     } else if (this.planeMode) {

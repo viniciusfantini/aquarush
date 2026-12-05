@@ -403,7 +403,7 @@ export class SystemsPanel {
     if (c.foil && t.foil) {
       const F = t.foil;
       setToggle(el, "foils", "1", F.down, powered && (F.moving || F.deploy > 0.97));
-      info("foils", F.blocked === "speed" ? "PARE para mexer" : F.blocked === "shallow" ? "NO FUNDO: raso" : F.blocked === "power" ? "sem 12 V" : F.moving ? `${F.down ? "baixando" : "recolhendo"} ${Math.round(F.deploy * 100)} %` : F.deploy > 0.97 ? "baixados" : "recolhidos", F.blocked !== "");
+      info("foils", F.blocked === "jammed" ? "atuador queimado" : F.blocked === "load" ? `carga alta: atuador parado (${Math.round(F.actHeat * 100)} % quente)` : F.blocked === "shallow" ? "NO FUNDO: raso" : F.blocked === "power" ? "sem 12 V" : F.moving ? `${F.down ? "baixando" : "recolhendo"} ${Math.round(F.deploy * 100)} %` : F.deploy > 0.97 ? "baixados" : "recolhidos", F.blocked !== "");
       setToggle(el, "fcs", "1", F.fcsSw, F.fcs);
       const rv = el.querySelector<HTMLElement>("[data-ride-v]");
       const txt = `${F.target.toFixed(2).replace(".", ",")} m`;

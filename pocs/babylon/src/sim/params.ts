@@ -118,9 +118,7 @@ export interface SpeedboatParams {
   trimUp: number;          // rad (trim positivo máximo — eleva a proa)
   tiltMax: number;         // rad acima do fim do trim (recolher o motor: hélice sai da água)
   tiltRate: number;        // rad/s
-  tiltMaxThrust: number;   // N — empuxo acima do qual o cilindro de tilt não vence a força da hélice
-  tiltMaxSpeed: number;    // m/s — carga da água no pé em velocidade alta também impede
-  tiltMaxRpm: number;      // rpm — idem
+  tiltMaxThrust: number;   // N — empuxo acima do qual o cilindro de tilt (ou a mão, no motor de cana) não vence a força da hélice
   drivePivot: Vec3;        // pivô do trim/tilt no espelho de popa (local)
   intakePos: Vec3;         // entrada d'água de refrigeração (no pé do motor, local, motor sem trim)
   trimDown: number;        // rad (trim negativo máximo — baixa a proa)
@@ -380,8 +378,6 @@ export const SPEEDBOAT: SpeedboatParams = {
   tiltMax: 60 * DEG,
   tiltRate: 14 * DEG,
   tiltMaxThrust: 1800,
-  tiltMaxSpeed: 4.2, // ~15 km/h: acima, a água no pé também impede
-  tiltMaxRpm: 2200,
   drivePivot: v3(0, 0.28, -2.99),
   intakePos: v3(0, -0.62, -3.35),
   trimDown: -6 * DEG,
@@ -489,9 +485,7 @@ export const DINGHY: SpeedboatParams = {
   trimUp: 4 * DEG,
   tiltMax: 70 * DEG,
   tiltRate: 50 * DEG,     // levantar à mão: ~1,5 s
-  tiltMaxThrust: 0,
-  tiltMaxSpeed: 0.7,
-  tiltMaxRpm: 99999,
+  tiltMaxThrust: 250,     // a mão levanta o motor para trocar o pino só com pouco empuxo (lenta/N); acelerando a hélice o aperta contra o pino
   drivePivot: v3(0, 0.33, -1.2),
   intakePos: v3(0, -0.4, -1.42),
   trimDown: -4 * DEG,
@@ -601,8 +595,6 @@ export const RAPIDA: SpeedboatParams = {
   tiltMax: 50 * DEG,
   tiltRate: 10 * DEG,
   tiltMaxThrust: 2500,
-  tiltMaxSpeed: 4.2,
-  tiltMaxRpm: 2200,
   drivePivot: v3(0, 0.22, -4.33),
   intakePos: v3(0, -0.72, -4.62),
   trimDown: -5 * DEG,
@@ -734,8 +726,6 @@ export const TURBINA: SpeedboatParams = {
   tiltMax: 12 * DEG,            // a transmissão de superfície sobe um pouco (água rasa / carretinha)
   tiltRate: 4 * DEG,
   tiltMaxThrust: 4000,
-  tiltMaxSpeed: 5,
-  tiltMaxRpm: 3000,
   drivePivot: v3(0, 0.0, -5.05),
   intakePos: v3(0, -0.45, -5.4),
   trimDown: -5 * DEG,
@@ -852,8 +842,6 @@ export const JETSKI: SpeedboatParams = {
   tiltMax: 0,                  // não tem tilt
   tiltRate: 0,
   tiltMaxThrust: 1e9,
-  tiltMaxSpeed: 1e9,
-  tiltMaxRpm: 1e9,
   drivePivot: v3(0, -0.12, -1.62),
   intakePos: v3(0, -0.3, -0.75), // grade de admissão do jato no fundo
   trimDown: -6 * DEG,
@@ -965,7 +953,7 @@ export const AIRBOAT: SpeedboatParams = {
   steerRate: 3.0,
   gearcaseRudder: 0,           // nada na água
 
-  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, tiltMaxSpeed: 1e9, tiltMaxRpm: 1e9, trimRate: 0, // sem trim/tilt
+  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, trimRate: 0, // sem trim/tilt
   drivePivot: v3(0, 1.3, -2.35),
   intakePos: v3(0, -0.3, -1.5), // (sem tomada d'água: refrigerado a ar)
   driveLiftArea: 0,
@@ -1077,7 +1065,7 @@ export const WIG: SpeedboatParams = {
   steerRate: 2.5,
   gearcaseRudder: 0,
 
-  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, tiltMaxSpeed: 1e9, tiltMaxRpm: 1e9, trimRate: 0,
+  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, trimRate: 0,
   drivePivot: v3(0, 1.25, -3.45),
   intakePos: v3(0, -0.3, -1.5), // (radiador no pilone: arrefecido pelo ar)
   driveLiftArea: 0,
@@ -1219,7 +1207,7 @@ export const AMPHIB: SpeedboatParams = {
   steerRate: 2.5,
   gearcaseRudder: 0,
 
-  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, tiltMaxSpeed: 1e9, tiltMaxRpm: 1e9, trimRate: 0,
+  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0, tiltMaxThrust: 1e9, trimRate: 0,
   drivePivot: v3(0, 1.25, -3.75),
   intakePos: v3(0, -0.3, -1.5), // (radiador no capô: arrefecido pelo ar)
   driveLiftArea: 0,
@@ -1401,7 +1389,7 @@ export const FOILER: SpeedboatParams = {
       { name: "foil de popa", pos: v3(0, -1.62, -4.15), span: 1.45, chord: 0.34, cla: 4.5, incidence: 3 * DEG, stall: 13 * DEG, cd0: 0.009, arEff: 3.9,
         flapMax: 12 * DEG, flapTau: 0.45, role: "rear", side: 0, strutTopY: -0.45, strutChord: 0.32 },
     ],
-    rise: 1.05, podRise: 0.65, retractS: 12, retractMaxSpeed: 2.0, actuatorA: 28, fcsA: 4,
+    rise: 1.05, podRise: 0.65, retractS: 12, actuatorN: 9000, actuatorA: 28, fcsA: 4,
     ride: { min: 0.3, max: 0.8, def: 0.5, step: 0.05 },
     sensor: v3(0, -0.5, 3.6),
     flapRate: 0.6,
@@ -1423,7 +1411,7 @@ export const FOILER: SpeedboatParams = {
   maxSteerHigh: 6 * DEG,
   steerRate: 1.2,
   gearcaseRudder: 0.12,
-  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0.1, tiltMaxThrust: 99999, tiltMaxSpeed: 99, tiltMaxRpm: 99999,
+  trimUp: 0, trimDown: 0, tiltMax: 0, tiltRate: 0.1, tiltMaxThrust: 99999,
   drivePivot: v3(0, -0.3, -4.1),  // eixo de giro do pod (vertical)
   intakePos: v3(0, -1.4, -4.1),
   trimRate: 0.4,
@@ -1525,7 +1513,7 @@ export const LONGTAIL: SpeedboatParams = {
   maxSteerHigh: 14 * DEG,
   steerRate: 1.8,
   gearcaseRudder: 0.03,
-  trimUp: 0, trimDown: 0, tiltMax: 0.32, tiltRate: 0.5, tiltMaxThrust: 99999, tiltMaxSpeed: 99, tiltMaxRpm: 99999, trimRate: 0.4,
+  trimUp: 0, trimDown: 0, tiltMax: 0.32, tiltRate: 0.5, tiltMaxThrust: 99999, trimRate: 0.4,
   drivePivot: v3(0, 0.6, -5.0),
   intakePos: v3(0, -0.5, -9.0),   // tomada d'água no fim do eixo
   driveLiftArea: 0.02,

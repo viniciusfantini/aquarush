@@ -205,7 +205,7 @@ export interface BoatTelemetry {
   /** motor DIESEL (long-tail): velas de aquecimento (luz), pré-aquecimento (s), turbo (0..1), fumaça preta e branca (0..1) */
   diesel: { glow: boolean; glowT: number; glowNeed: number; turbo: number; soot: number; white: number } | null;
   /** hydrofoil (AR-E): recolhimento, computador de voo, altura e flaps */
-  foil: { deploy: number; down: boolean; moving: boolean; blocked: "" | "speed" | "power" | "shallow"; rideH: number; target: number; foilborne: boolean;
+  foil: { deploy: number; down: boolean; moving: boolean; blocked: "" | "load" | "power" | "shallow" | "jammed"; actHeat: number; rideH: number; target: number; foilborne: boolean;
     flapL: number; flapR: number; flapRear: number; liftFrac: number; minDepth: number; vent: boolean; fcs: boolean; fcsSw: boolean; grounded: boolean } | null;
 }
 
@@ -553,18 +553,31 @@ export class Speedboat {
   /** HYDROFOIL: posição dos foils (0 recolhidos … 1 baixados), o comando, bloqueio, altura pedida e o computador de voo */
   foilDeploy = 0;
   foilDown = false;
-  foilBlocked: "" | "speed" | "power" | "shallow" = "";
+  foilBlocked: "" | "load" | "power" | "shallow" | "jammed" = "";
+  /** atuador dos foils: aquecimento por ficar travado contra a carga (0–1) e queimado (até o reparo) */
+  foilActHeat = 0;
+  foilJammed = false;
+  private foilLiftLast = 0;
+  /** carga que a água faz contra o atuador dos foils (N): o peso que os foils sustentam + o escoamento contra o foil que se move */
+  foilActLoad(): number {
+    const H = this.params.hydrofoil; if (!H) return 0;
+    const u = Math.hypot(this.vel.x, this.vel.z);
+    const area = H.foils.reduce((a, f) => a + f.span * f.chord, 0);
+    return this.foilLiftLast + 0.5 * 1025 * u * u * area; // (Cn ~1 na placa que varre o escoamento: empaca a ~12 km/h; a 7 km/h anda a ~¾)
+  }
   rideTarget = 0.5;
   /** computador de voo ligado (com READY ele segura a altura; desligado os flaps ficam neutros) */
   fcsOn = true;
   private fcs: FcsState = { integ: 0, integP: 0, integR: 0, flapL: 0, flapR: 0, flapRear: 0 };
   private foilA = 0;
   private foilHit = false;
-  /** baixa/recolhe os foils (o atuador só anda devagar e com o barco quase parado) */
-  setFoils(down: boolean): "" | "speed" | "power" {
+  /** baixa/recolhe os foils. Não há trava de velocidade: o atuador tem força limitada e a água resiste — andando
+   * rápido (ou voando, com o peso do barco nos foils) ele anda devagar ou para; forçado parado contra a carga, esquenta e queima. */
+  setFoils(down: boolean): "" | "load" | "power" | "jammed" {
     if (!this.params.hydrofoil) return "";
     this.foilDown = down;
-    if (Math.hypot(this.vel.x, this.vel.z) > this.params.hydrofoil.retractMaxSpeed && Math.abs((down ? 1 : 0) - this.foilDeploy) > 1e-3) return "speed";
+    if (this.foilJammed) return "jammed";
+    if (Math.abs((down ? 1 : 0) - this.foilDeploy) > 1e-3 && this.foilActLoad() > this.params.hydrofoil.actuatorN) return "load";
     if (this.systems.supplyV(this.params.hydrofoil.actuatorA) < 10) return "power";
     return "";
   }
@@ -622,7 +635,7 @@ export class Speedboat {
     this.manualAngle = this.params.trimPins[this.trimPin] ?? 0;
     this.gear = this.wantGear = "N";
     this.shiftTimer = 0;
-    if (this.params.hydrofoil) { this.foilDeploy = 0; this.foilDown = false; this.foilBlocked = ""; this.fcs = { integ: 0, integP: 0, integR: 0, flapL: 0, flapR: 0, flapRear: 0 }; }
+    if (this.params.hydrofoil) { this.foilDeploy = 0; this.foilDown = false; this.foilBlocked = ""; this.foilActHeat = 0; this.foilLiftLast = 0; this.fcs = { integ: 0, integP: 0, integR: 0, flapL: 0, flapR: 0, flapRear: 0 }; }
   }
 
   get forward(): Vec3 { return rotate(this.rot, v3(0, 0, 1)); }
@@ -1297,11 +1310,11 @@ export class Speedboat {
     this.telemetry.trimRelay = !pumpOk && Math.abs(trimIn) > 0.05;
     const trimBefore = this.trim, tiltBefore = this.tilt;
     if (trimIn > 0 && this.trim >= 1) {
-      // O que impede o tilt é a CARGA no pé: o empuxo da hélice (e a água em velocidade alta) segura o
-      // motor para baixo e o cilindro hidráulico não vence. Engatado em baixa rotação funciona
-      // (navegação em água rasa), mais devagar quanto maior o empuxo.
+      // O que impede o tilt é só a CARGA no pé: o empuxo da hélice segura o motor para baixo e o cilindro
+      // hidráulico não vence (sem trava de velocidade nem de rotação). Engatado em baixa rotação funciona
+      // (navegação em água rasa), mais devagar quanto maior o empuxo; em N andando, sobe (a hélice sai da água).
       const thrustLoad = Math.abs(this.lastThrust) / P.tiltMaxThrust;
-      if (thrustLoad < 1 && this.rpm < P.tiltMaxRpm && Math.abs(u) < P.tiltMaxSpeed) {
+      if (thrustLoad < 1) {
         const rate = P.tiltRate * (1 - 0.7 * thrustLoad) * trimIn * vFactor;
         this.tilt = Math.min(P.tiltMax, this.tilt + rate * dt);
       } else this.tiltBlocked = true;
@@ -1340,7 +1353,8 @@ export class Speedboat {
       if (this.gear === "N" && this.wantGear !== "N") {
         this.shiftTimer -= dt;
         // (jato: a caçamba de ré desce com o motor acelerado — é o freio do iBB; não há embreagem para poupar)
-        if (this.shiftTimer <= 0 && (this.throttleActual < 0.12 || P.waterjet) && pressure) this.gear = this.wantGear;
+        // (sem trava de acelerador: engatar acelerado dá tranco e avaria o câmbio — jato e elétrico não têm embreagem de garras)
+        if (this.shiftTimer <= 0 && pressure) { this.gear = this.wantGear; this.shiftShock(); }
       }
       // aceleração em neutro (botão da manete segurado com a marcha em N): o motor sobe o giro sem
       // engatar — para aquecer ou testar. Só em N. Sem limite próprio em neutro (por ora nenhum barco precisa): vale o
@@ -1403,6 +1417,13 @@ export class Speedboat {
     return this.toWorld(add(P.drivePivot, rotate(q, v3(0, P.kind === "lancha" ? 0.75 : 0.5, -0.45))));
   }
 
+  /** engatou com o motor acelerado: tranco na embreagem de garras / caixa → avaria ∝ rotação acima de ~¼ da faixa */
+  private shiftShock(): void {
+    const P = this.params;
+    if (P.waterjet || P.electric) return;
+    const frac = (this.rpm - P.idleRpm) / Math.max(1, P.maxRpm - P.idleRpm);
+    if (frac > 0.25) this.addDamage("engine", 0.3 * (frac - 0.25), "Avaria no câmbio: engatou acelerado (tranco nas engrenagens) — engate na lenta");
+  }
   private addDamage(part: "hull" | "engine", amount: number, why: string): void {
     if (amount <= 0.005) return;
     if (part === "hull") this.hullDamage = clamp(this.hullDamage + amount, 0, 1);
@@ -1463,7 +1484,7 @@ export class Speedboat {
   }
 
   /** Oficina: zera as avarias (usado no reset do píer/rampa). */
-  repair(): void { this.hullDamage = 0; this.engineDamage = 0; this.hullEpisode = 0; this.engineHitting = false; for (const x of this.units) x.turb?.repair(); }
+  repair(): void { this.foilJammed = false; this.foilActHeat = 0; this.hullDamage = 0; this.engineDamage = 0; this.hullEpisode = 0; this.engineHitting = false; for (const x of this.units) x.turb?.repair(); }
 
   /**
    * Barco preso na carretinha (pose imposta pelo reboque): o MOTOR continua funcionando — partida/desliga,
@@ -1739,23 +1760,29 @@ export class Speedboat {
     const H = this.params.hydrofoil!;
     const t = this.telemetry;
     const sp = Math.hypot(this.vel.x, this.vel.z);
-    // ---- atuadores (12 V): só mexem devagar e com o barco quase parado ----
+    // ---- atuadores (12 V): força limitada (actuatorN) contra a carga da água — sem trava de velocidade ----
+    void sp;
     const want = this.foilDown ? 1 : 0;
-    let moving = false;
+    let moving = false, stalled = false;
     this.foilBlocked = "";
     if (Math.abs(want - this.foilDeploy) > 1e-4) {
-      if (sp > H.retractMaxSpeed) this.foilBlocked = "speed";
+      const loadFrac = this.foilActLoad() / H.actuatorN;
+      if (this.foilJammed) this.foilBlocked = "jammed";
       else if (this.systems.supplyV(H.actuatorA) < 10) this.foilBlocked = "power";
+      else if (loadFrac >= 1) { this.foilBlocked = "load"; stalled = true; } // o motor do atuador empaca (corrente de rotor travado, esquenta)
       else {
         const before = this.foilDeploy;
-        this.foilDeploy = approach(this.foilDeploy, want, dt / H.retractS);
+        this.foilDeploy = approach(this.foilDeploy, want, (dt / H.retractS) * Math.min(1, 1.15 * (1 - loadFrac)));
         if (Math.abs(want - this.foilDeploy) < 2e-4) this.foilDeploy = want; // (fim de curso)
         moving = true;
         // baixando com um foil encostando no fundo: o atuador para (água rasa)
         if (this.foilDeploy > before && this.foilTipsHitGround(world)) { this.foilDeploy = before; moving = false; this.foilBlocked = "shallow"; }
       }
     }
-    this.foilA = (moving ? H.actuatorA : 0) + (this.hv?.ready ? H.fcsA : 0);
+    // travado contra a carga: puxa o dobro da corrente e esquenta; queima em ~8 s seguidos (esfria em ~40 s)
+    this.foilActHeat = clamp(this.foilActHeat + (stalled ? dt / 8 : -dt / 40), 0, 1);
+    if (this.foilActHeat >= 1 && !this.foilJammed) { this.foilJammed = true; this.telemetry.damageEvent = "Avaria: o atuador dos foils queimou forçando contra a água — os foils ficaram onde estavam (R/oficina para reparar)"; this.telemetry.damageCount++; }
+    this.foilA = (moving ? H.actuatorA : stalled ? 2 * H.actuatorA : 0) + (this.hv?.ready ? H.fcsA : 0);
     const dep = this.foilDeploy, locked = dep > 0.97;
     // ---- computador de voo ----
     const sw = this.toWorld(H.sensor);
@@ -1817,9 +1844,10 @@ export class Speedboat {
       const lp = rotateInv(this.rot, sub(this.pointVelocity(pw), water.getCurrent(pw.x, pw.z)));
       this.addForceAt(rotate(this.rot, v3(0, 0, -0.5 * RHO * H.podCdA * Math.abs(lp.z) * lp.z)), pw, "lift");
     }
+    this.foilLiftLast = Math.max(0, lift);
     const W = this.totalMass * G;
     const flyingNow = locked && wetFraction <= 0.02 && hMeas > 0.08;
-    t.foil = { deploy: dep, down: this.foilDown, moving, blocked: this.foilBlocked, rideH: hMeas, target: this.rideTarget, foilborne: flyingNow,
+    t.foil = { deploy: dep, down: this.foilDown, moving, blocked: this.foilBlocked, actHeat: this.foilActHeat, rideH: hMeas, target: this.rideTarget, foilborne: flyingNow,
       flapL: this.fcs.flapL, flapR: this.fcs.flapR, flapRear: this.fcs.flapRear, liftFrac: lift / W, minDepth: Number.isFinite(minDepth) ? minDepth : 0, vent, fcs: active, fcsSw: this.fcsOn, grounded };
   }
   /** algum foil encostando no fundo (para o atuador não baixar contra o chão) */
@@ -1994,7 +2022,7 @@ export class Speedboat {
    * trim- abaixa de volta. Só sem acelerar (o piloto solta o acelerador, se vira, solta a trava e
    * mexe no motor com a mão — pode estar parado ou deslizando na lenta). O motor ANDA até a posição nova (nunca salta).
    */
-  private updateManualTrim(dt: number, trimIn: number, throttleCmd: number): void {
+  private updateManualTrim(dt: number, trimIn: number, _throttleCmd: number): void {
     const P = this.params;
     const pins = P.trimPins;
     const up = trimIn > 0.5 && this.prevTrimIn <= 0.5;
@@ -2002,7 +2030,8 @@ export class Speedboat {
     this.prevTrimIn = trimIn;
     this.manualBlockT = Math.max(0, this.manualBlockT - dt);
     if (up || down) {
-      if (throttleCmd > 0.02 || this.throttleActual > 0.05) this.manualBlockT = 1.2; // acelerando: a mão está no acelerador
+      // com a hélice empurrando, o motor fica apertado contra o pino e a mão não o levanta (sem trava de acelerador)
+      if (Math.abs(this.lastThrust) > P.tiltMaxThrust) this.manualBlockT = 1.2;
       else if (up) { if (this.trimPin < pins.length - 1) this.trimPin++; else this.tiltWanted = true; }
       else if (this.tiltWanted) this.tiltWanted = false;
       else if (this.trimPin > 0) this.trimPin--;
